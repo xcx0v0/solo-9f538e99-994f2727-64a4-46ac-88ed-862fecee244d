@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>线阵相机测光模块仿真</title>
+<style>
+  :root { --bg:#0f141b; --panel:#171f2a; --line:#26313f; --txt:#dce4ee; --dim:#8aa0b4;
+          --accent:#4ea1ff; --good:#3ddc97; --warn:#ffb454; --bad:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+         font:14px/1.5 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",monospace; }
+  header { padding:16px 22px; border-bottom:1px solid var(--line); display:flex;
+           align-items:center; gap:18px; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .sub { color:var(--dim); font-size:12px; }
+  main { padding:20px 22px; display:grid; grid-template-columns:340px 1fr; gap:18px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .panel h2 { font-size:13px; margin:0 0 12px; color:var(--dim);
+              text-transform:uppercase; letter-spacing:.06em; }
+  label { display:block; font-size:12px; color:var(--dim); margin:10px 0 4px; }
+  select, button { font:inherit; }
+  select { width:100%; background:#0d131a; color:var(--txt); border:1px solid var(--line);
+           border-radius:8px; padding:9px 10px; }
+  .btn { background:var(--accent); color:#06101c; border:0; border-radius:8px;
+         padding:9px 14px; font-weight:600; cursor:pointer; }
+  .btn.secondary { background:#24303f; color:var(--txt); }
+  .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .row .btn { flex:1; min-width:80px; }
+  .kv { display:grid; grid-template-columns:96px 1fr; gap:6px 10px; font-size:13px; }
+  .kv .k { color:var(--dim); }
+  .kv .v { font-weight:600; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:20px; font-size:12px; }
+  .badge.hi { background:rgba(78,161,255,.18); color:var(--accent); }
+  .badge.rst { background:rgba(255,107,107,.18); color:var(--bad); }
+  .badge.ok { background:rgba(61,220,151,.16); color:var(--good); }
+  .badge.no { background:rgba(255,180,84,.16); color:var(--warn); }
+  .stream { display:flex; flex-direction:column; gap:8px; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th,td { padding:6px 8px; text-align:left; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:600; position:sticky; top:0; background:var(--panel); }
+  tr.current td { background:rgba(78,161,255,.12); }
+  tr.report td { color:var(--good); }
+  .scroll { max-height:340px; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+  input[type=range] { width:100%; }
+  .bins { display:grid; grid-template-columns:repeat(32,1fr); gap:2px; align-items:end;
+          height:70px; margin-top:8px; }
+  .bin { background:linear-gradient(#4ea1ff,#2b6cb0); border-radius:2px 2px 0 0; min-height:1px; }
+  .bin.hit1 { outline:2px solid var(--good); }
+  .bin.hit2 { outline:2px solid var(--warn); }
+  .binlabels { display:grid; grid-template-columns:repeat(32,1fr); gap:2px; font-size:9px;
+              color:var(--dim); margin-top:3px; text-align:center; }
+  .muted { color:var(--dim); font-size:12px; }
+  .status { font-size:13px; margin-top:10px; }
+  @media (max-width:900px){ main{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<header>
+  <h1>线阵相机 · 测光模块逐拍仿真</h1>
+  <span class="sub">Icarus Verilog 仿真 · 每行 256 像素 · 高 5 位分 32 档 · 回报第 128 / 244 名所在档</span>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>样例与控制</h2>
+    <label>选择样例</label>
+    <select id="scenario">
+      <option value="continuous">连续行（行间紧接，结算期照常收数）</option>
+      <option value="reset_midline">行中复位（丢弃残行/待发回报，行号归零）</option>
+    </select>
+
+    <div class="row" style="margin-top:14px">
+      <button class="btn" id="run">交给 Icarus 仿真</button>
+    </div>
+
+    <label>播放速度（毫秒/拍）</label>
+    <select id="speed">
+      <option value="250">慢速 250</option>
+      <option value="100" selected>常速 100</option>
+      <option value="40">快速 40</option>
+      <option value="8">极速 8</option>
+    </select>
+
+    <label>节拍定位</label>
+    <input type="range" id="seek" min="0" max="0" value="0" disabled>
+
+    <div class="row" style="margin-top:10px">
+      <button class="btn secondary" id="play" disabled>播放</button>
+      <button class="btn secondary" id="stepBack" disabled>◀ 单步</button>
+      <button class="btn secondary" id="stepFwd" disabled>单步 ▶</button>
+      <button class="btn secondary" id="toReport" disabled>跳到回报</button>
+    </div>
+
+    <div class="status" id="status">尚未运行。</div>
+  </section>
+
+  <section class="stream">
+    <div class="panel">
+      <h2>当前节拍输入 / 回报</h2>
+      <div class="kv" id="current">
+        <div class="k">节拍 cycle</div><div class="v" id="cCycle">—</div>
+        <div class="k">复位 rst_n</div><div class="v" id="cRst">—</div>
+        <div class="k">有效 valid</div><div class="v" id="cValid">—</div>
+        <div class="k">行首 line_start</div><div class="v" id="cStart">—</div>
+        <div class="k">像素 pixel</div><div class="v" id="cPixel">—</div>
+        <div class="k">高 5 位档位</div><div class="v" id="cBin">—</div>
+        <div class="k">回报 rvalid</div><div class="v" id="cRvalid">—</div>
+        <div class="k">回报行号</div><div class="v" id="cLine">—</div>
+        <div class="k">第128名档</div><div class="v" id="cBin1">—</div>
+        <div class="k">第244名档</div><div class="v" id="cBin2">—</div>
+      </div>
+      <h2 style="margin-top:18px">已发出的回报（每行一次，单拍脉冲）</h2>
+      <div class="scroll">
+        <table id="reportTable">
+          <thead><tr><th>cycle</th><th>行号</th><th>第128名档</th><th>第244名档</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="status" id="verify"></div>
+    </div>
+
+    <div class="panel">
+      <h2>逐拍波形（最近窗口，随播放滚动）</h2>
+      <div class="scroll" style="max-height:280px">
+        <table id="waveTable">
+          <thead><tr>
+            <th>cycle</th><th>rst_n</th><th>valid</th><th>start</th><th>pixel</th>
+            <th>rvalid</th><th>line_no</th><th>bin128</th><th>bin244</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted">绿色行为 rvalid 拉高的回报拍；蓝色为当前播放拍。</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let data = null, idx = 0, timer = null;
+
+function bin5(p){ return p >> 3; }
+
+async function runSim(){
+  stopPlay();
+  $("status").textContent = "仿真运行中（iverilog → vvp）…";
+  const r = await fetch("/api/run", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({scenario: $("scenario").value})
+  });
+  data = await r.json();
+  if(!data.ok === undefined || data.error){
+    $("status").textContent = "仿真失败: " + (data.error || r.status);
+    return;
+  }
+  idx = 0;
+  $("seek").max = data.beats.length - 1;
+  $("seek").value = 0;
+  $("seek").disabled = false;
+  ["play","stepBack","stepFwd","toReport"].forEach(b=>$(b).disabled=false);
+  $("status").textContent =
+    `仿真完成：共 ${data.beats.length} 拍，${data.reports.length} 条回报。`;
+  fillReports();
+  renderVerify();
+  render();
+}
+
+function fillReports(){
+  const tb = $("reportTable").querySelector("tbody");
+  tb.innerHTML = "";
+  data.reports.forEach(rep=>{
+    const tr = document.createElement("tr");
+    tr.dataset.cycle = rep.cycle;
+    tr.innerHTML = `<td>${rep.cycle}</td><td>${rep.line_no}</td>
+                    <td>${rep.bin1}</td><td>${rep.bin2}</td>`;
+    tb.appendChild(tr);
+  });
+}
+
+function renderVerify(){
+  const el = $("verify");
+  if(data.ok){
+    el.innerHTML = `<span class="badge ok">核对通过</span>
+      <span class="muted">${data.reports.length} 条回报与软件参考模型完全一致，
+      rvalid 均为单拍脉冲，且都在末像素后 8 拍内。</span>`;
+  } else {
+    el.innerHTML = `<span class="badge no">核对发现差异</span>
+      <span class="muted">${JSON.stringify(data.mismatches)}</span>`;
+  }
+}
+
+function badge(yes, txt){
+  return `<span class="badge ${yes?'hi':'rst'}">${txt}</span>`;
+}
+
+function render(){
+  const b = data.beats[idx];
+  $("cCycle").textContent = b.cycle;
+  $("cRst").innerHTML = b.rst_n ? badge(true,'1 正常') : badge(false,'0 复位');
+  $("cValid").innerHTML = b.valid ? badge(true,'1') : badge(false,'0');
+  $("cStart").innerHTML = b.line_start ? badge(true,'行首') : badge(false,'-');
+  $("cPixel").textContent = b.valid ? b.pixel : '—（空闲）';
+  $("cBin").textContent = b.valid ? bin5(b.pixel) : '—';
+  if(b.rvalid){
+    $("cRvalid").innerHTML = `<span class="badge ok">↑ 回报脉冲</span>`;
+    $("cLine").textContent = b.r_line_no;
+    $("cBin1").textContent = b.r_bin1;
+    $("cBin2").textContent = b.r_bin2;
+  } else {
+    $("cRvalid").innerHTML = badge(false,'0');
+    $("cLine").textContent = "—"; $("cBin1").textContent="—"; $("cBin2").textContent="—";
+  }
+  $("seek").value = idx;
+  renderWave();
+  // 高亮回报表当前行
+  document.querySelectorAll("#reportTable tbody tr").forEach(tr=>{
+    tr.style.outline = Number(tr.dataset.cycle)===b.cycle ? "2px solid var(--accent)":"";
+  });
+}
+
+function renderWave(){
+  const tb = $("waveTable").querySelector("tbody");
+  const lo = Math.max(0, idx-12), hi = Math.min(data.beats.length, idx+13);
+  let html = "";
+  for(let i=lo;i<hi;i++){
+    const b = data.beats[i];
+    const cls = (i===idx?"current ":"") + (b.rvalid?"report":"");
+    html += `<tr class="${cls}"><td>${b.cycle}</td><td>${b.rst_n}</td>
+      <td>${b.valid}</td><td>${b.line_start}</td><td>${b.valid?b.pixel:''}</td>
+      <td>${b.rvalid}</td><td>${b.rvalid?b.r_line_no:''}</td>
+      <td>${b.rvalid?b.r_bin1:''}</td><td>${b.rvalid?b.r_bin2:''}</td></tr>`;
+  }
+  tb.innerHTML = html;
+}
+
+function step(d){
+  if(!data) return;
+  idx = Math.min(data.beats.length-1, Math.max(0, idx+d));
+  render();
+}
+function play(){
+  if(timer){ stopPlay(); return; }
+  $("play").textContent = "暂停";
+  const period = Number($("speed").value);
+  timer = setInterval(()=>{
+    if(idx >= data.beats.length-1){ stopPlay(); return; }
+    step(1);
+  }, period);
+}
+function stopPlay(){
+  if(timer) clearInterval(timer);
+  timer = null;
+  const p=$("play"); if(p){ p.textContent="播放"; }
+}
+function toReport(){
+  if(!data) return;
+  const next = data.reports.find(r=>r.cycle > idx);
+  if(next){ idx = next.cycle; render(); }
+}
+
+$("run").onclick = runSim;
+$("play").onclick = play;
+$("stepBack").onclick = ()=>step(-1);
+$("stepFwd").onclick = ()=>step(1);
+$("toReport").onclick = toReport;
+$("seek").oninput = e=>{ idx=Number(e.target.value); render(); };
+</script>
+</body>
+</html>

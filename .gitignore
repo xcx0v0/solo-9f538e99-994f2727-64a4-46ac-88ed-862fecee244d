@@ -1,0 +1,14 @@
+# 仿真/综合生成物
+runs/*
+!runs/.gitkeep
+synth/light_meter_lut4.json
+synth/light_meter_lut4.v
+synth/synth.log
+
+# Python
+__pycache__/
+*.pyc
+
+# 编辑器/系统
+*.log
+.DS_Store

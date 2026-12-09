@@ -1,0 +1,14 @@
+services:
+  light-meter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: light-meter-sim:latest
+    container_name: light-meter-sim
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+      - IVERILOG=iverilog
+      - VVP=vvp
+    restart: unless-stopped

@@ -1,0 +1,41 @@
+#==============================================================================
+# synth/synth_lut4.ys
+# Yosys 综合: light_meter -> 4 输入 LUT 网表, 并核查
+#   1) 无锁存器 (latch)
+#   2) 最长组合逻辑级数 <= 24 (sta, 单位 LUT 延迟)
+#==============================================================================
+
+# ---- 读入 RTL ----
+read_verilog -sv rtl/light_meter.v
+hierarchy -top light_meter
+
+# ---- 高电平 latch 检查 (flatten 后报告, 期望数量为 0) ----
+flatten
+proc
+opt -full
+check -assert
+
+# ---- 通用综合到通用逻辑单元 ----
+synth -flatten -top light_meter
+
+# ---- 锁存器统计: 期望 0 个 ----
+stat
+select -assert-count 0 t:$_DLATCH_P_
+select -assert-count 0 t:$_DLATCH_N_
+select -clear
+
+# ---- 映射到 4 输入 LUT (寄存器保留为通用 DFF, 仅组合逻辑进 LUT) ----
+# 先把组合逻辑映射为 \$lut, 宽度限制 4
+abc -lut 4
+
+# ---- 映射后再核查无 latch ----
+stat
+select -assert-count 0 t:$_DLATCH_P_
+select -assert-count 0 t:$_DLATCH_N_
+select -clear
+
+# ---- 写出网表 ----
+write_json synth/light_meter_lut4.json
+write_verilog -noexpr -noattr synth/light_meter_lut4.v
+
+# 锁存器核查与最长组合级数由 synth/check_depth.py 在 JSON 网表上完成
