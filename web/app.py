@@ -30,6 +30,10 @@ app = Flask(__name__)
 SCENARIO_BUILDERS = {
     "continuous": scenarios.scenario_continuous,
     "reset_midline": scenarios.scenario_reset_midline,
+    # 窄区短行: 每行 4 / 8 像素, 第 2 / 第 4 名, 行间零空拍; 逐拍可见回报
+    "short4_continuous": scenarios.scenario_short4_continuous,
+    "short8_continuous": scenarios.scenario_short8_continuous,
+    "short4_reset_midline": scenarios.scenario_short4_reset_midline,
 }
 
 
@@ -71,6 +75,9 @@ def run_simulation(name):
     return {
         "name": name,
         "title": scenario["title"],
+        "pixels_per_line": scenario.get("pixels_per_line", 256),
+        "rank1": scenario.get("rank1", 128),
+        "rank2": scenario.get("rank2", 244),
         "beats": beats,
         "reports": reports,
         "expected": expected,
@@ -103,7 +110,26 @@ def api_run():
                 mismatches.append({"got": got, "expected": exp})
     result["ok"] = ok
     result["mismatches"] = mismatches
+    result["report_deltas"] = report_deltas(result["reports"], result["beats"],
+                                            result["pixels_per_line"])
     return jsonify(result)
+
+
+def report_deltas(reports, beats, ppl):
+    """每条回报距其行末像素拍多少拍 (用于页面展示 1..8 拍窗口)。"""
+    ends, cnt = [], 0
+    for b in beats:
+        if b["valid"] and b["line_start"]:
+            cnt = 1
+        elif b["valid"] and cnt:
+            cnt += 1
+            if cnt == ppl:
+                ends.append(b["cycle"])
+    deltas = []
+    for rep in reports:
+        prior = [c for c in ends if c < rep["cycle"]]
+        deltas.append(rep["cycle"] - max(prior) if prior else None)
+    return deltas
 
 
 if __name__ == "__main__":

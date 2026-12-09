@@ -25,6 +25,9 @@ def write_include(scenario, inc_path, macros_path, trace_path):
     n = len(cycles)
     with open(macros_path, "w", encoding="utf-8") as f:
         f.write(f"`define N_CYC {n}\n")
+        f.write(f"`define PPL {scenario.get('pixels_per_line', 256)}\n")
+        f.write(f"`define RANK1 {scenario.get('rank1', 128)}\n")
+        f.write(f"`define RANK2 {scenario.get('rank2', 244)}\n")
         f.write("`define TRACE_FILE \"" + trace_path.replace("\\", "\\\\") + "\"\n")
     lines = [
         f"reg [7:0] cyc_pixel [0:{n - 1}];",
@@ -79,6 +82,9 @@ def run(name):
 
     # ---- 核对 ----
     expected = scenario["expected_reports"]
+    PPL = scenario.get("pixels_per_line", 256)
+    rank1 = scenario.get("rank1", 128)
+    rank2 = scenario.get("rank2", 244)
     errors = []
 
     # 1) DUT 回报严格保序, 按出现顺序与期望逐条对齐 (复位后行号可能重复)
@@ -88,7 +94,7 @@ def run(name):
         if (rep["line_no"] != exp["line_no"]
                 or rep["bin1"] != exp["bin1"] or rep["bin2"] != exp["bin2"]):
             errors.append(f"第{idx}条回报 {rep} != 期望 line={exp['line_no']} "
-                          f"bin128={exp['bin1']} bin244={exp['bin2']}")
+                          f"bin{rank1}={exp['bin1']} bin{rank2}={exp['bin2']}")
 
     # 2) rvalid 必须是单拍脉冲(每行只报一次)
     pulse_runs = []
@@ -106,17 +112,16 @@ def run(name):
     if len(pulse_runs) != len(expected):
         errors.append(f"rvalid 脉冲数 {len(pulse_runs)} != 期望 {len(expected)}")
 
-    # 3) 8 拍内回报: 找每行末像素拍(valid=1 的行内第256拍), 核对间隔
-    #    行末拍 = start 后第 255 个 valid 拍
+    # 3) 8 拍内回报: 找每行末像素拍(行内第 PPL 个 valid 拍), 核对间隔
+    #    行末拍 = start 后第 PPL-1 个后续 valid 拍
     line_ends = {}
     count_since_start = 0
-    cur_line_no_at_dut = 0
     for r in rows:
         if r["valid"] and r["line_start"]:
             count_since_start = 1
         elif r["valid"] and count_since_start:
             count_since_start += 1
-            if count_since_start == 256:
+            if count_since_start == PPL:
                 line_ends.setdefault(r["cycle"], count_since_start)
     for rep in reports:
         # 找该回报之前最近的行末拍
@@ -146,7 +151,7 @@ def run(name):
           f"expected={len(expected)} -> {'PASS' if result['pass'] else 'FAIL'}")
     for rep in reports:
         print(f"  report @cycle {rep['cycle']:4d}: line={rep['line_no']} "
-              f"bin128={rep['bin1']:2d} bin244={rep['bin2']:2d}")
+              f"bin{rank1}={rep['bin1']:2d} bin{rank2}={rep['bin2']:2d}")
     for e in errors:
         print("  ERROR:", e)
     return result["pass"]

@@ -59,7 +59,7 @@
 <body>
 <header>
   <h1>线阵相机 · 测光模块逐拍仿真</h1>
-  <span class="sub">Icarus Verilog 仿真 · 每行 256 像素 · 高 5 位分 32 档 · 回报第 128 / 244 名所在档</span>
+  <span class="sub">Icarus Verilog 仿真 · 高 5 位分 32 档 · 默认每行 256 像素回报第 128 / 244 名，短行回报第 2 / 4 名</span>
 </header>
 
 <main>
@@ -67,8 +67,11 @@
     <h2>样例与控制</h2>
     <label>选择样例</label>
     <select id="scenario">
-      <option value="continuous">连续行（行间紧接，结算期照常收数）</option>
-      <option value="reset_midline">行中复位（丢弃残行/待发回报，行号归零）</option>
+      <option value="continuous">连续行（256 像素，第 128 / 244 名）</option>
+      <option value="reset_midline">行中复位（256 像素，行号归零）</option>
+      <option value="short4_continuous">短行连续（每行 4 像素、零空拍，第 2 / 4 名）</option>
+      <option value="short8_continuous">短行连续（每行 8 像素、零空拍，第 2 / 4 名）</option>
+      <option value="short4_reset_midline">短行复位（每行 4 像素，中途复位丢残行）</option>
     </select>
 
     <div class="row" style="margin-top:14px">
@@ -108,13 +111,13 @@
         <div class="k">高 5 位档位</div><div class="v" id="cBin">—</div>
         <div class="k">回报 rvalid</div><div class="v" id="cRvalid">—</div>
         <div class="k">回报行号</div><div class="v" id="cLine">—</div>
-        <div class="k">第128名档</div><div class="v" id="cBin1">—</div>
-        <div class="k">第244名档</div><div class="v" id="cBin2">—</div>
+        <div class="k" id="kBin1">第128名档</div><div class="v" id="cBin1">—</div>
+        <div class="k" id="kBin2">第244名档</div><div class="v" id="cBin2">—</div>
       </div>
       <h2 style="margin-top:18px">已发出的回报（每行一次，单拍脉冲）</h2>
       <div class="scroll">
         <table id="reportTable">
-          <thead><tr><th>cycle</th><th>行号</th><th>第128名档</th><th>第244名档</th></tr></thead>
+          <thead><tr><th>cycle</th><th>行号</th><th id="thBin1">第128名档</th><th id="thBin2">第244名档</th><th>距行末</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -127,7 +130,7 @@
         <table id="waveTable">
           <thead><tr>
             <th>cycle</th><th>rst_n</th><th>valid</th><th>start</th><th>pixel</th>
-            <th>rvalid</th><th>line_no</th><th>bin128</th><th>bin244</th>
+            <th>rvalid</th><th>line_no</th><th id="whBin1">bin128</th><th id="whBin2">bin244</th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -155,13 +158,21 @@ async function runSim(){
     $("status").textContent = "仿真失败: " + (data.error || r.status);
     return;
   }
+  const r1 = data.rank1 ?? 128, r2 = data.rank2 ?? 244;
+  $("kBin1").textContent = `第${r1}名档`;
+  $("kBin2").textContent = `第${r2}名档`;
+  $("thBin1").textContent = `第${r1}名档`;
+  $("thBin2").textContent = `第${r2}名档`;
+  $("whBin1").textContent = `bin${r1}`;
+  $("whBin2").textContent = `bin${r2}`;
   idx = 0;
   $("seek").max = data.beats.length - 1;
   $("seek").value = 0;
   $("seek").disabled = false;
   ["play","stepBack","stepFwd","toReport"].forEach(b=>$(b).disabled=false);
   $("status").textContent =
-    `仿真完成：共 ${data.beats.length} 拍，${data.reports.length} 条回报。`;
+    `仿真完成：每行 ${data.pixels_per_line} 像素，共 ${data.beats.length} 拍，` +
+    `${data.reports.length} 条回报。`;
   fillReports();
   renderVerify();
   render();
@@ -170,11 +181,12 @@ async function runSim(){
 function fillReports(){
   const tb = $("reportTable").querySelector("tbody");
   tb.innerHTML = "";
-  data.reports.forEach(rep=>{
+  data.reports.forEach((rep, i)=>{
     const tr = document.createElement("tr");
     tr.dataset.cycle = rep.cycle;
+    const d = data.report_deltas ? data.report_deltas[i] : "";
     tr.innerHTML = `<td>${rep.cycle}</td><td>${rep.line_no}</td>
-                    <td>${rep.bin1}</td><td>${rep.bin2}</td>`;
+                    <td>${rep.bin1}</td><td>${rep.bin2}</td><td>${d ?? "—"}</td>`;
     tb.appendChild(tr);
   });
 }
@@ -182,9 +194,11 @@ function fillReports(){
 function renderVerify(){
   const el = $("verify");
   if(data.ok){
+    const ds = data.report_deltas || [];
+    const win = ds.length ? `回报距行末 ${Math.min(...ds)}..${Math.max(...ds)} 拍` : "";
     el.innerHTML = `<span class="badge ok">核对通过</span>
       <span class="muted">${data.reports.length} 条回报与软件参考模型完全一致，
-      rvalid 均为单拍脉冲，且都在末像素后 8 拍内。</span>`;
+      rvalid 均为单拍脉冲；${win}（窗口 1..8）。</span>`;
   } else {
     el.innerHTML = `<span class="badge no">核对发现差异</span>
       <span class="muted">${JSON.stringify(data.mismatches)}</span>`;

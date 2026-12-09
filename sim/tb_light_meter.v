@@ -21,7 +21,11 @@ module tb_light_meter;
     wire [4:0]  r_bin1;
     wire [4:0]  r_bin2;
 
-    light_meter dut (
+    light_meter #(
+        .PIXELS_PER_LINE(`PPL),
+        .RANK1(`RANK1),
+        .RANK2(`RANK2)
+    ) dut (
         .clk(clk), .rst_n(rst_n),
         .valid(valid), .pixel(pixel), .line_start(line_start),
         .rvalid(rvalid), .r_line_no(r_line_no),
